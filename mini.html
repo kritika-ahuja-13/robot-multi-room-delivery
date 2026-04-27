@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Robot Multi-Room Delivery</title>
+<style>
+  body { font-family: Arial; background: #0f172a; color:white; text-align:center; }
+  h2 { margin:10px; }
+  canvas { background: #e2e8f0; border-radius:12px; box-shadow:0 10px 30px rgba(0,0,0,0.4);}
+  .controls { margin:10px; }
+  button { padding:10px 16px; margin:5px; border:none; border-radius:8px; background:#3b82f6; color:white; cursor:pointer; font-weight:bold;}
+  button:hover { background:#2563eb; }
+</style>
+</head>
+<body>
+
+<h2>Robot Multi-Room Delivery</h2>
+
+<div class="controls">
+  <button onclick="mode='start'">Select Start</button>
+  <button onclick="mode='dest'">Select Destinations</button>
+  <button onclick="run()">Start Delivery</button>
+  <button onclick="clearDest()">Clear Destinations</button>
+</div>
+
+<canvas id="grid" width="900" height="400"></canvas>
+
+<script>
+const canvas=document.getElementById("grid");
+const ctx=canvas.getContext("2d");
+
+const size=40, rows=10, cols=22;
+let mode='start', start=null, robot=null;
+let destinations=[]; // multiple destinations
+let currentPath=[];
+
+// Grid types: 0=corridor,1=wall,2=room,3=door
+let grid=Array.from({length: rows},()=>Array(cols).fill(1));
+
+// Corridor
+for(let c=1;c<cols-1;c++){ grid[4][c]=0; grid[5][c]=0; }
+
+// Rooms
+let roomLabels=[];
+let roomCount=1;
+for(let c=2;c<cols-3;c+=5){
+  for(let r=1;r<=2;r++){ grid[r][c]=2; grid[r][c+1]=2; }
+  grid[3][c]=3;
+  roomLabels.push({r:1,c,label:"R"+roomCount++});
+
+  for(let r=7;r<=8;r++){ grid[r][c]=2; grid[r][c+1]=2; }
+  grid[6][c]=3;
+  roomLabels.push({r:7,c,label:"R"+roomCount++});
+}
+
+// Draw
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  for(let r=0;r<rows;r++){
+    for(let c=0;c<cols;c++){
+      let x=c*size, y=r*size;
+      ctx.fillStyle=grid[r][c]===1?"#1e293b":
+                    grid[r][c]===0?"#cbd5f5":
+                    grid[r][c]===2?"#93c5fd":"#facc15";
+      ctx.fillRect(x,y,size,size);
+      ctx.strokeStyle="rgba(0,0,0,0.1)";
+      ctx.strokeRect(x,y,size,size);
+    }
+  }
+
+  // Path preview
+  ctx.strokeStyle="red"; ctx.lineWidth=3;
+  ctx.beginPath();
+  currentPath.forEach((p,i)=>{
+    let x=p.c*size+size/2, y=p.r*size+size/2;
+    if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+  });
+  ctx.stroke();
+
+  // Room labels
+  ctx.fillStyle="black"; ctx.font="12px Arial";
+  roomLabels.forEach(r=>ctx.fillText(r.label,r.c*size+5,r.r*size+15));
+
+  // Start
+  if(start) drawCircle(start,"green");
+  // Destinations
+  destinations.forEach(d=>drawCircle(d,"red"));
+  // Robot
+  if(robot) drawCircle(robot,"orange");
+}
+
+function drawCircle(p,color){
+  ctx.fillStyle=color;
+  ctx.beginPath();
+  ctx.arc(p.c*size+size/2,p.r*size+size/2,size/3,0,Math.PI*2);
+  ctx.fill();
+}
+
+// Click
+canvas.onclick=e=>{
+  let rect=canvas.getBoundingClientRect();
+  let c=Math.floor((e.clientX-rect.left)/size);
+  let r=Math.floor((e.clientY-rect.top)/size);
+
+  if(grid[r][c]===1) return;
+
+  if(mode==='start'){ start={r,c}; robot={r,c}; }
+  else if(mode==='dest'){ destinations.push({r,c}); }
+
+  currentPath=[];
+  draw();
+}
+
+function astar(start,goal){
+  let open=[start], came={}, g={}, f={};
+  const key=n=>n.r+","+n.c;
+  g[key(start)]=0;
+  f[key(start)]=heuristic(start,goal);
+
+  while(open.length){
+    open.sort((a,b)=>f[key(a)]-f[key(b)]);
+    let cur=open.shift();
+    if(cur.r===goal.r && cur.c===goal.c) return buildPath(came,cur);
+    for(let n of neighbors(cur)){
+      let temp=g[key(cur)]+1;
+      if(g[key(n)]===undefined || temp<g[key(n)]){
+        came[key(n)]=cur;
+        g[key(n)]=temp;
+        f[key(n)]=temp+heuristic(n,goal);
+        if(!open.find(x=>x.r===n.r && x.c===n.c)) open.push(n);
+      }
+    }
+  }
+  return [];
+}
+
+function heuristic(a,b){ return Math.abs(a.r-b.r)+Math.abs(a.c-b.c); }
+function neighbors(n){
+  let dirs=[[1,0],[-1,0],[0,1],[0,-1]],res=[];
+  for(let d of dirs){
+    let r=n.r+d[0], c=n.c+d[1];
+    if(r>=0&&r<rows&&c>=0&&c<cols && grid[r][c]!==1) res.push({r,c});
+  }
+  return res;
+}
+function buildPath(came,cur){ let p=[cur], key=n=>n.r+","+n.c; while(came[key(cur)]){cur=came[key(cur)]; p.push(cur);} return p.reverse(); }
+
+// Animate multi-destination robot
+async function run() {
+  if(!start || destinations.length===0) return alert("Select start & destinations");
+  
+  let current = start;
+  let remaining = [...destinations];  // clone the array
+  let fullPath = [];
+
+  while(remaining.length > 0) {
+    // Find nearest destination
+    let nearest = remaining.reduce((minDest, d) => {
+      let distMin = heuristic(current, minDest);
+      let distD = heuristic(current, d);
+      return distD < distMin ? d : minDest;
+    }, remaining[0]);
+
+    // Generate path to nearest
+    let path = astar(current, nearest);
+    fullPath = fullPath.concat(path.slice(1));
+    current = nearest;
+    
+    // Remove visited
+    remaining = remaining.filter(d => d !== nearest);
+  }
+
+  currentPath = fullPath;
+  draw();
+
+  for(let step of fullPath) {
+    robot = step;
+    draw();
+    await new Promise(r => setTimeout(r, 100));
+  }
+}
+function clearDest(){ destinations=[]; currentPath=[]; draw(); }
+
+draw();
+</script>
+
+</body>
+</html>
